@@ -1,0 +1,70 @@
+# Neon Breaker — Breakout × Arena Shooter
+
+A neon arcade hybrid: bounce the ball, smash the brick wall, and blast the
+hunter drones that shoot back. Fully offline — plain static files, no
+libraries, no network requests, and every sound is synthesized live with
+WebAudio.
+
+## How to play
+
+| Input | Action |
+| --- | --- |
+| Mouse | Move the paddle (it chases the pointer) |
+| ← → or A / D | Move the paddle |
+| Space / Click | Launch the ball, fire the laser |
+| Enter | Start / play again |
+| P | Pause |
+| M | Mute |
+
+Break every brick to clear the wave. Each wave is faster, with tougher
+cores and more drones. A plasma hit from a drone costs a life — you have 3.
+
+## Power-ups
+
+Capsules fall from broken bricks. Catch them with the paddle:
+
+- **W — Wide paddle** (12s): a much bigger paddle
+- **M — Multiball**: splits the ball into three
+- **L — Laser** (8s): Space / Click fires twin bolts
+- **S — Shield**: a net across the bottom saves the next lost ball
+- **T — Slow ball** (6s): everything gets a little easier
+- **\+ — Extra life** (rare)
+
+Combos build while you keep breaking bricks without a break — each chained
+brick is worth more. Wave-clear bonuses grow with the wave.
+
+## Scoring
+
+- Brick: 50 + combo bonus · Hunter drone: 150 · Wave clear: 400 + 100/wave
+- Score is shown at the top, lives as hearts top-left, wave top-right, and
+  the game-over screen shows the final score.
+
+## Run it
+
+```sh
+node serve.ts        # then open http://localhost:8080
+```
+
+Hand the game in with `main.ts` (Node 22, standard library only):
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+```
+
+## Layout
+
+- `game/index.html` — the page (1280×800 canvas, scales to the window)
+- `game/src/config.js` — all tuning numbers
+- `game/src/random.js` — seeded RNG (mulberry32)
+- `game/src/world.js` — simulation: paddle, balls, bricks, drones, scoring
+- `game/src/entities.js` — brick walls, drones, power-ups, particles
+- `game/src/render.js` — canvas drawing: field, HUD, title, game over
+- `game/src/input.js` — keyboard + mouse
+- `game/src/audio.js` — synthesized WebAudio sound effects
+- `game/src/shots.js` — deterministic `?shot=start|play|end&seed=1` scenes
+- `game/src/main.js` — wiring: fixed-step loop, screenshot mode
+- `vendor/makefun-game.ts` — the make.fun dossier library, unchanged from the kit
+
+## License
+
+MIT — see [LICENSE](LICENSE).
