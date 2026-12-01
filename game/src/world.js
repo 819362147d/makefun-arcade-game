@@ -3,9 +3,9 @@
 // nothing about the canvas or the keyboard; main.js feeds it input and
 // render.js draws the state it produces. A fixed step and a seeded RNG make
 // a staged scene reproducible.
-import { BALL, BOLT, BRICKS, DRONE, FIELD, FX, PADDLE, POWERUP, RULES, SCORE } from './config.js';
+import { BALL, BOLT, BOSS, BRICKS, DRONE, FIELD, FX, PADDLE, POWERUP, RULES, SCORE } from './config.js';
 import { makeRng, rangeFloat } from './random.js';
-import { buildBricks, burst, floatText, maybeDrop, spawnDrone } from './entities.js';
+import { buildBricks, burst, floatText, forceDrop, maybeDrop, spawnBoss, spawnDrone } from './entities.js';
 import { sfx } from './audio.js';
 
 export const SCREEN_TITLE = 'title';
@@ -18,8 +18,17 @@ const STEP = 1 / 120;
 export function createState(seed = 1) {
   const rng = makeRng(seed);
   const stars = [];
-  for (let i = 0; i < 90; i += 1) {
-    stars.push({ x: rng() * FIELD.width, y: rng() * FIELD.height, r: 0.6 + rng() * 1.6, phase: rng() * Math.PI * 2 });
+  for (let i = 0; i < 110; i += 1) {
+    // Two parallax layers: the far layer drifts slowly, the near one
+    // streams past twice as fast and shines a little bigger.
+    const layer = rng() < 0.55 ? 0 : 1;
+    stars.push({
+      x: rng() * FIELD.width,
+      y: rng() * FIELD.height,
+      r: (0.6 + rng() * 1.6) * (layer === 1 ? 1.35 : 1),
+      phase: rng() * Math.PI * 2,
+      layer,
+    });
   }
   const state = {
     seed,
@@ -44,6 +53,8 @@ export function createState(seed = 1) {
     balls: [],
     bricks: [],
     drones: [],
+    boss: null,
+    bossCount: 0,
     bolts: [],
     ebolts: [],
     powerups: [],
@@ -52,13 +63,17 @@ export function createState(seed = 1) {
     stars,
     shake: 0,
     flash: 0,
+    flashColor: '#34d399',
+    hurtFlash: 0,
+    slowmo: 0,
+    hitStop: 0,
     banner: null,
     serving: true,
     fireCooldown: 0,
     droneTimer: 6,
     waveClearTimer: 0,
     slowTimer: 0,
-    stats: { bricks: 0, drones: 0, shots: 0 },
+    stats: { bricks: 0, drones: 0, shots: 0, bosses: 0 },
   };
   startWave(state, 1);
   serveBall(state);
@@ -98,17 +113,29 @@ function launchBall(state, ball) {
   sfx.launch();
 }
 
-/** Build wave `n` and show its banner. */
+/** Build wave `n` and show its banner. Every fifth wave is a boss wave. */
 export function startWave(state, n) {
   state.wave = n;
-  state.bricks = buildBricks(n, state.rng);
   state.drones = [];
   state.ebolts = [];
   state.bolts = [];
   state.powerups = [];
-  state.droneTimer = 5 + state.rng() * 3;
   state.waveClearTimer = 0;
-  state.banner = { text: `WAVE ${n}`, sub: n === 1 ? 'BREAK THEM ALL' : 'FASTER. MEANER.', timer: 1.6 };
+  if (n % BOSS.every === 0) {
+    // A thinner, lower wall: the sky belongs to the Mothership, and the
+    // wave is only cleared when both the wall and the boss are gone.
+    state.bricks = buildBricks(n, state.rng, FIELD.brickTop + BOSS.brickTopBoost, BOSS.brickRows);
+    state.boss = spawnBoss(n, state.rng, FIELD.width);
+    state.droneTimer = 8 + state.rng() * 3;
+    state.banner = { text: `WAVE ${n}`, sub: '⚠ MOTHERSHIP INBOUND ⚠', timer: 2, max: 2 };
+    if (state.screen === SCREEN_PLAY) sfx.bossAlarm();
+  } else {
+    state.bricks = buildBricks(n, state.rng);
+    state.boss = null;
+    state.droneTimer = 5 + state.rng() * 3;
+    const sub = n === 1 ? 'BREAK THEM ALL' : n % BOSS.every === BOSS.every - 1 ? 'SOMETHING BIG IS COMING…' : 'FASTER. MEANER.';
+    state.banner = { text: `WAVE ${n}`, sub, timer: 1.6, max: 1.6 };
+  }
 }
 
 /** Start a brand-new run from the title screen. */
@@ -117,12 +144,17 @@ export function resetRun(state) {
   state.lives = RULES.startLives;
   state.combo = 0;
   state.comboTimer = 0;
-  state.stats = { bricks: 0, drones: 0, shots: 0 };
+  state.stats = { bricks: 0, drones: 0, shots: 0, bosses: 0 };
+  state.bossCount = 0;
   state.paddle.laserTimer = 0;
   state.paddle.wideTimer = 0;
   state.paddle.shield = false;
   state.paddle.invuln = 0;
   state.slowTimer = 0;
+  state.slowmo = 0;
+  state.hitStop = 0;
+  state.hurtFlash = 0;
+  state.flash = 0;
   state.particles = [];
   state.floats = [];
   state.screen = SCREEN_PLAY;
@@ -155,11 +187,73 @@ function breakBrick(state, brick) {
   }
   burst(state.particles, brick.x + brick.w / 2, brick.y + brick.h / 2, brick.color, 16, 260);
   state.shake = Math.max(state.shake, FX.shakeBrick);
-  if (brick.maxHp >= 3) sfx.core();
-  else sfx.brick(state.combo);
+  if (brick.maxHp >= 3) {
+    // A core brick going down earns a frozen frame of emphasis.
+    sfx.core();
+    state.hitStop = Math.max(state.hitStop, FX.hitStopCore);
+  } else {
+    sfx.brick(state.combo);
+  }
+  // A splitter brick pays out in balls: two fresh ones, fanned downward
+  // from the wreck, up to the field's ball cap.
+  if (brick.kind === 'splitter' && state.screen === SCREEN_PLAY) {
+    const speed = ballSpeed(state);
+    for (const angle of [-0.55, 0.55]) {
+      if (state.balls.length >= BALL.maxBalls) break;
+      state.balls.push({
+        x: brick.x + brick.w / 2,
+        y: brick.y + brick.h / 2,
+        vx: Math.sin(angle) * speed,
+        vy: Math.cos(angle) * speed,
+        r: BALL.radius,
+        stuck: false,
+      });
+    }
+    if (state.balls.length > 1) sfx.split();
+  }
   const drop = maybeDrop(state.rng, brick.x + brick.w / 2, brick.y + brick.h);
   if (drop) state.powerups.push(drop);
   return true;
+}
+
+/** The Mothership goes down: the biggest payday and the biggest bang. */
+function destroyBoss(state) {
+  const boss = state.boss;
+  if (!boss) return;
+  const cx = boss.x + boss.w / 2;
+  const cy = boss.y + boss.h / 2;
+  if (state.screen === SCREEN_PLAY) {
+    const points = SCORE.boss + SCORE.bossRepeat * state.bossCount;
+    addScore(state, points, cx, cy + boss.h, '#fbbf24');
+    state.stats.bosses += 1;
+    state.bossCount += 1;
+  }
+  burst(state.particles, cx, cy, '#fb7185', 42, 380);
+  burst(state.particles, cx, cy, '#fbbf24', 30, 300);
+  burst(state.particles, cx, cy, '#e0f2fe', 18, 220);
+  state.shake = Math.max(state.shake, FX.shakeBoss);
+  state.hitStop = Math.max(state.hitStop, FX.hitStopBoss);
+  state.flash = 0.3;
+  state.flashColor = '#fbbf24';
+  // Its plasma dies with it, and the wreckage rains two capsules.
+  for (const bolt of state.ebolts) {
+    burst(state.particles, bolt.x + bolt.w / 2, bolt.y + bolt.h / 2, '#ff2d78', 4, 140);
+  }
+  state.ebolts = [];
+  state.powerups.push(forceDrop(state.rng, cx - 34, boss.y + boss.h));
+  state.powerups.push(forceDrop(state.rng, cx + 34, boss.y + boss.h));
+  state.boss = null;
+  sfx.bossDown();
+}
+
+/** One hit on the Mothership, from a ball or a laser bolt. */
+function hitBoss(state) {
+  const boss = state.boss;
+  if (!boss) return;
+  boss.hp -= 1;
+  boss.flash = 0.1;
+  if (boss.hp <= 0) destroyBoss(state);
+  else sfx.bossHit();
 }
 
 function destroyDrone(state, drone) {
@@ -214,6 +308,9 @@ function loseLife(state, cause) {
   state.comboTimer = 0;
   state.paddle.invuln = RULES.hurtInvulnerable;
   state.shake = Math.max(state.shake, FX.shakeLose);
+  // Feel the hit: a heartbeat of slow motion and a red edge-glow.
+  state.slowmo = FX.slowmoSeconds;
+  state.hurtFlash = FX.flashHurt;
   burst(state.particles, state.paddle.x + state.paddle.w / 2, FIELD.paddleY, '#fb7185', 30, 340);
   if (state.lives <= 0) {
     state.screen = SCREEN_OVER;
@@ -325,6 +422,13 @@ function stepBall(state, ball, dt) {
     break;
   }
 
+  // The Mothership: a big, bouncy, very shootable wall in the sky.
+  if (state.boss && circleHitsRect(ball.x, ball.y, ball.r, state.boss)) {
+    bounceBallOffRect(ball, prevX, prevY, state.boss);
+    burst(state.particles, ball.x, ball.y, '#fda4af', 6, 170);
+    hitBoss(state);
+  }
+
   // Below the field: shield saves it once, else the ball is gone.
   if (ball.y - ball.r > FIELD.height) {
     if (state.paddle.shield) {
@@ -332,6 +436,7 @@ function stepBall(state, ball, dt) {
       ball.y = FIELD.height - ball.r - 1;
       ball.vy = -Math.abs(ball.vy);
       state.flash = FX.flashShield;
+      state.flashColor = '#34d399';
       state.shake = Math.max(state.shake, FX.shakeShield);
       sfx.shieldSave();
       return true;
@@ -361,6 +466,13 @@ function stepBolt(state, bolt, dt) {
       return false;
     }
   }
+  if (state.boss) {
+    const boss = state.boss;
+    if (bolt.x > boss.x && bolt.x < boss.x + boss.w && bolt.y > boss.y && bolt.y < boss.y + boss.h) {
+      hitBoss(state);
+      return false;
+    }
+  }
   return bolt.y + BOLT.height > FIELD.hudHeight;
 }
 
@@ -380,6 +492,8 @@ export function stepWorld(state, input, dt) {
   state.shake *= Math.pow(0.02, dt);
   if (state.shake < 0.1) state.shake = 0;
   if (state.flash > 0) state.flash = Math.max(0, state.flash - dt);
+  if (state.hurtFlash > 0) state.hurtFlash = Math.max(0, state.hurtFlash - dt * 0.8);
+  if (state.boss && state.boss.flash > 0) state.boss.flash -= dt;
   if (state.banner) {
     state.banner.timer -= dt;
     if (state.banner.timer <= 0) state.banner = null;
@@ -492,12 +606,15 @@ export function stepWorld(state, input, dt) {
     drone.y = drone.baseY + Math.sin(drone.phase) * 14;
     drone.fireIn -= dt;
     if (drone.fireIn <= 0 && state.screen === SCREEN_PLAY) {
-      drone.fireIn = rangeFloat(state.rng, DRONE.fireEveryMin, DRONE.fireEveryMax);
+      // Later waves shoot a touch more often, never past a fair floor.
+      const pace = Math.max(0.7, 1 - (state.wave - 1) * 0.03);
+      drone.fireIn = rangeFloat(state.rng, DRONE.fireEveryMin * pace, DRONE.fireEveryMax * pace);
       state.ebolts.push({
         x: drone.x + drone.w / 2 - 4,
         y: drone.y + drone.h,
         w: 8,
         h: 16,
+        vx: 0,
         vy: DRONE.boltSpeed,
       });
       sfx.enemyShot();
@@ -505,11 +622,42 @@ export function stepWorld(state, input, dt) {
     if (drone.x < -DRONE.width - 20 || drone.x > FIELD.width + 20) state.drones.splice(i, 1);
   }
 
+  // The Mothership: patrol, sway, and answer with three-way spreads.
+  if (state.boss) {
+    const boss = state.boss;
+    boss.x += boss.vx * dt;
+    if (boss.x < 8) {
+      boss.x = 8;
+      boss.vx = Math.abs(boss.vx);
+    } else if (boss.x + boss.w > FIELD.width - 8) {
+      boss.x = FIELD.width - 8 - boss.w;
+      boss.vx = -Math.abs(boss.vx);
+    }
+    boss.phase += dt * 1.6;
+    boss.y = boss.baseY + Math.sin(boss.phase) * 9;
+    boss.fireIn -= dt;
+    if (boss.fireIn <= 0 && state.screen === SCREEN_PLAY) {
+      boss.fireIn = BOSS.fireEvery;
+      for (const vx of [-BOSS.boltSpreadX, 0, BOSS.boltSpreadX]) {
+        state.ebolts.push({
+          x: boss.x + boss.w / 2 - 4,
+          y: boss.y + boss.h,
+          w: 8,
+          h: 16,
+          vx,
+          vy: BOSS.boltSpeed,
+        });
+      }
+      sfx.enemyShot();
+    }
+  }
+
   // Enemy plasma: a hit on the paddle costs a life.
   for (let i = state.ebolts.length - 1; i >= 0; i -= 1) {
     const bolt = state.ebolts[i];
+    bolt.x += (bolt.vx ?? 0) * dt;
     bolt.y += bolt.vy * dt;
-    if (bolt.y > FIELD.height + 20) {
+    if (bolt.y > FIELD.height + 20 || bolt.x < -24 || bolt.x > FIELD.width + 24) {
       state.ebolts.splice(i, 1);
       continue;
     }
@@ -538,12 +686,13 @@ export function stepWorld(state, input, dt) {
     }
   }
 
-  // Wave cleared: bonus, banner, then the next wall.
-  if (state.screen === SCREEN_PLAY && state.bricks.length === 0) {
+  // Wave cleared: bonus, banner, then the next wall. On a boss wave the
+  // wall alone is not enough — the Mothership has to go down too.
+  if (state.screen === SCREEN_PLAY && state.bricks.length === 0 && !state.boss) {
     if (state.waveClearTimer <= 0) {
       const bonus = SCORE.waveBonusBase + SCORE.waveBonusPerWave * state.wave;
       addScore(state, bonus);
-      state.banner = { text: 'WAVE CLEARED', sub: `BONUS +${bonus}`, timer: RULES.waveClearPause };
+      state.banner = { text: 'WAVE CLEARED', sub: `BONUS +${bonus}`, timer: RULES.waveClearPause, max: RULES.waveClearPause };
       state.waveClearTimer = RULES.waveClearPause;
       sfx.waveClear();
     }

@@ -2,7 +2,7 @@
 // In normal play it runs the world in fixed 1/120 steps from real input;
 // with ?shot=start|play|end&seed=1 it stages one deterministic scene,
 // draws a single frame, and sets window.__shotReady for the screenshot run.
-import { FIELD } from './config.js';
+import { FIELD, FX } from './config.js';
 import { createState, resetRun, stepWorld, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, STEP } from './world.js';
 import { render } from './render.js';
 import { createInput } from './input.js';
@@ -73,9 +73,21 @@ if (shotName) {
     }
     if ((frameInput.launch || frameInput.fire) && state.screen === SCREEN_PLAY) ensureAudio();
 
-    if (!state.paused) {
+    // Game feel runs on the clock, not the sim: hit-stop freezes the
+    // world for a few frames on a big impact, and a lost life crawls in
+    // slow motion before the next serve.
+    let simDt = dt;
+    if (state.hitStop > 0) {
+      state.hitStop -= dt;
+      simDt = 0;
+    } else if (state.slowmo > 0) {
+      state.slowmo -= dt;
+      simDt = dt * FX.slowmoScale;
+    }
+
+    if (!state.paused && simDt > 0) {
       // Fixed steps, so fast and slow machines play the same game.
-      let remaining = dt;
+      let remaining = simDt;
       while (remaining > 0) {
         const step = Math.min(STEP, remaining);
         stepWorld(state, frameInput, step);

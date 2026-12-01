@@ -41,6 +41,12 @@ export const BRICKS = {
   rowColors: ['#a78bfa', '#e879f9', '#ff2d78', '#fbbf24', '#a3e635', '#22d3ee', '#34d399'],
   coreChance: 0.16,
   dropChance: 0.22,
+  // Ghost bricks flicker in and out of phase: one hit, but hard to read.
+  ghostChance: 0.1,
+  ghostMinWave: 3,
+  // Splitter bricks burst into two extra balls when they break.
+  splitterChance: 0.09,
+  splitterMinWave: 2,
 };
 
 export const DRONE = {
@@ -52,6 +58,24 @@ export const DRONE = {
   boltSpeed: 300,
   score: 150,
   maxOnField: 3,
+};
+
+// The Mothership: a boss that owns every fifth wave. It drifts above a
+// thinner brick wall, fires three-way plasma spreads, and soaks up hits
+// behind a health bar. Each return visit is tougher than the last.
+export const BOSS = {
+  every: 5,
+  width: 150,
+  height: 54,
+  y: 94,
+  hpBase: 10,
+  hpPerBoss: 6,
+  speed: 64,
+  boltSpeed: 320,
+  boltSpreadX: 78,
+  fireEvery: 1.7,
+  brickRows: 3,
+  brickTopBoost: 74,
 };
 
 export const BOLT = {
@@ -74,6 +98,8 @@ export const POWERUP = {
 export const SCORE = {
   brick: 50,
   drone: 150,
+  boss: 1000,
+  bossRepeat: 250,
   waveBonusBase: 400,
   waveBonusPerWave: 100,
   comboStep: 10,
@@ -94,7 +120,17 @@ export const FX = {
   shakeDrone: 9,
   shakeLose: 16,
   shakeShield: 8,
+  shakeBoss: 13,
   flashShield: 0.35,
+  // Slow motion on a lost life: real time crawls for a heartbeat so the
+  // player feels the hit and can regroup before the next serve.
+  slowmoSeconds: 0.55,
+  slowmoScale: 0.35,
+  // Hit-stop: a few frozen frames on the biggest impacts.
+  hitStopCore: 0.035,
+  hitStopBoss: 0.055,
+  // The red edge-glow that lingers after a lost life.
+  flashHurt: 0.35,
 };
 
 export const PALETTE = {

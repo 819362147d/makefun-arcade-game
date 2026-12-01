@@ -24,28 +24,62 @@ function drawBackground(ctx, state) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
 
-  // Faint perspective grid on the floor of the arena.
+  // Nebula clouds: three blooms whose hues drift slowly, so the
+  // deep-space backdrop breathes instead of sitting still. Each bloom is
+  // a stack of flat rings rather than a smooth gradient — the banding
+  // reads as a stylised retro nebula and keeps the frame cheap to store.
+  const blooms = [
+    { x: 250, y: 230, r: 350, hue: 265 },
+    { x: 1030, y: 320, r: 310, hue: 190 },
+    { x: 640, y: 690, r: 400, hue: 325 },
+  ];
+  for (let i = 0; i < blooms.length; i += 1) {
+    const b = blooms[i];
+    const hue = (b.hue + state.time * 5 + i * 24) % 360;
+    ctx.fillStyle = `hsl(${hue}, 90%, 58%)`;
+    for (let ring = 5; ring >= 1; ring -= 1) {
+      ctx.globalAlpha = 0.025;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, (b.r * ring) / 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // The arena floor: a perspective grid that scrolls toward the player.
+  // Verticals converge on a vanishing point above the field; horizontals
+  // stream downward and wrap, faster as they near the bottom.
+  const cx = FIELD.width / 2;
   ctx.strokeStyle = PALETTE.grid;
   ctx.lineWidth = 1;
-  for (let x = 0; x <= FIELD.width; x += 80) {
+  for (let i = -9; i <= 9; i += 1) {
     ctx.beginPath();
-    ctx.moveTo(x, FIELD.hudHeight);
-    ctx.lineTo(x, FIELD.height);
+    ctx.moveTo(cx + i * 62, FIELD.hudHeight);
+    ctx.lineTo(cx + i * 205, FIELD.height);
     ctx.stroke();
   }
-  for (let y = FIELD.hudHeight; y <= FIELD.height; y += 80) {
+  const span = FIELD.height - FIELD.hudHeight;
+  const scroll = (state.time * 26) % 1;
+  for (let k = 0; k < 9; k += 1) {
+    const t = (k + scroll) / 9;
+    const y = FIELD.hudHeight + span * t * t;
+    ctx.globalAlpha = 0.35 + 0.65 * t;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(FIELD.width, y);
     ctx.stroke();
   }
+  ctx.globalAlpha = 1;
 
-  // Stars, twinkling on their own slow clock.
+  // Stars in two parallax layers, streaming slowly downward and
+  // twinkling on their own clocks; the near layer falls faster.
   for (const star of state.stars) {
+    const speed = star.layer === 1 ? 30 : 11;
+    const y = (star.y + state.time * speed) % FIELD.height;
     const tw = 0.45 + 0.55 * Math.abs(Math.sin(state.time * 0.8 + star.phase));
-    ctx.globalAlpha = tw;
+    ctx.globalAlpha = tw * (star.layer === 1 ? 1 : 0.75);
     ctx.fillStyle = PALETTE.star;
-    ctx.fillRect(star.x, star.y, star.r, star.r);
+    ctx.fillRect(star.x, y, star.r, star.r);
   }
   ctx.globalAlpha = 1;
 }
@@ -53,20 +87,25 @@ function drawBackground(ctx, state) {
 function drawBricks(ctx, state) {
   for (const brick of state.bricks) {
     ctx.save();
+    if (brick.kind === 'ghost') {
+      // Ghost bricks breathe in and out of phase: never fully gone, but
+      // at their faintest they are easy to lose against the nebula.
+      ctx.globalAlpha = 0.42 + 0.33 * (0.5 + 0.5 * Math.sin(state.time * 3 + brick.x * 0.045 + brick.y * 0.11));
+    }
     ctx.shadowColor = brick.color;
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = 10;
     ctx.fillStyle = brick.color;
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha *= 0.92;
     rr(ctx, brick.x, brick.y, brick.w, brick.h, 5);
     ctx.fill();
     ctx.shadowBlur = 0;
     // A lighter core stripe, brighter on tougher bricks.
-    ctx.globalAlpha = brick.hp >= 2 ? 0.5 : 0.28;
+    ctx.globalAlpha *= brick.hp >= 2 ? 0.5 / 0.92 : 0.28 / 0.92;
     ctx.fillStyle = '#ffffff';
     rr(ctx, brick.x + 6, brick.y + 4, brick.w - 12, 6, 3);
     ctx.fill();
+    ctx.globalAlpha = 0.95;
     if (brick.core) {
-      ctx.globalAlpha = 0.95;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(brick.x + brick.w / 2, brick.y + 8);
@@ -75,6 +114,21 @@ function drawBricks(ctx, state) {
       ctx.lineTo(brick.x + brick.w / 2 - 5, brick.y + brick.h / 2);
       ctx.closePath();
       ctx.fill();
+    }
+    if (brick.kind === 'splitter') {
+      // Twin dots: this brick bursts into extra balls when it breaks.
+      ctx.fillStyle = '#ffffff';
+      for (const dx of [-9, 9]) {
+        ctx.beginPath();
+        ctx.arc(brick.x + brick.w / 2 + dx, brick.y + brick.h / 2, 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    if (brick.kind === 'ghost') {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.lineWidth = 1.5;
+      rr(ctx, brick.x + 1, brick.y + 1, brick.w - 2, brick.h - 2, 4);
+      ctx.stroke();
     }
     if (brick.flash > 0) {
       ctx.globalAlpha = Math.min(1, brick.flash * 8);
@@ -114,10 +168,108 @@ function drawDrones(ctx, state) {
   }
 }
 
+function drawBoss(ctx, state) {
+  const boss = state.boss;
+  if (!boss) return;
+  const cx = boss.x + boss.w / 2;
+  const cy = boss.y + boss.h / 2;
+  ctx.save();
+
+  // Health bar first, floating above the hull with its name.
+  const barW = boss.w + 30;
+  const barX = cx - barW / 2;
+  const barY = boss.y - 24;
+  ctx.fillStyle = 'rgba(5, 8, 24, 0.7)';
+  rr(ctx, barX, barY, barW, 9, 4);
+  ctx.fill();
+  const frac = Math.max(0, boss.hp / boss.maxHp);
+  const barGrad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+  barGrad.addColorStop(0, '#f43f5e');
+  barGrad.addColorStop(1, '#fbbf24');
+  ctx.fillStyle = barGrad;
+  if (frac > 0) {
+    rr(ctx, barX + 1.5, barY + 1.5, (barW - 3) * frac, 6, 3);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(254, 205, 211, 0.5)';
+  ctx.lineWidth = 1;
+  rr(ctx, barX, barY, barW, 9, 4);
+  ctx.stroke();
+  ctx.fillStyle = '#fda4af';
+  ctx.font = `bold 10px ${TITLE_FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'bottom';
+  ctx.fillText('MOTHERSHIP', cx, barY - 2);
+
+  // The hull: a wide armoured wedge, hot at the edges.
+  ctx.shadowColor = '#f43f5e';
+  ctx.shadowBlur = 26;
+  const hull = ctx.createLinearGradient(boss.x, boss.y, boss.x, boss.y + boss.h);
+  hull.addColorStop(0, '#fb7185');
+  hull.addColorStop(0.5, '#e11d48');
+  hull.addColorStop(1, '#7f1d1d');
+  ctx.fillStyle = boss.flash > 0 ? '#ffffff' : hull;
+  ctx.beginPath();
+  ctx.moveTo(boss.x + 14, boss.y);
+  ctx.lineTo(boss.x + boss.w - 14, boss.y);
+  ctx.lineTo(boss.x + boss.w, boss.y + boss.h * 0.55);
+  ctx.lineTo(boss.x + boss.w - 26, boss.y + boss.h);
+  ctx.lineTo(boss.x + 26, boss.y + boss.h);
+  ctx.lineTo(boss.x, boss.y + boss.h * 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Armour ribs.
+  ctx.strokeStyle = 'rgba(255, 228, 230, 0.35)';
+  ctx.lineWidth = 2;
+  for (const fx of [0.22, 0.78]) {
+    ctx.beginPath();
+    ctx.moveTo(boss.x + boss.w * fx, boss.y + 6);
+    ctx.lineTo(boss.x + boss.w * fx, boss.y + boss.h - 8);
+    ctx.stroke();
+  }
+
+  // Side cannons, glowing hotter just before a spread fires.
+  const heat = Math.max(0, 1 - boss.fireIn / 1.7);
+  for (const dx of [-boss.w / 2 + 16, boss.w / 2 - 16]) {
+    ctx.fillStyle = '#450a0a';
+    ctx.fillRect(cx + dx - 5, boss.y + boss.h - 4, 10, 10);
+    ctx.fillStyle = `rgba(255, 45, 120, ${0.35 + 0.65 * heat})`;
+    ctx.beginPath();
+    ctx.arc(cx + dx, boss.y + boss.h + 5, 3.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // The core: a pulsing reactor eye at the centre of the hull.
+  const pulse = 1 + 0.16 * Math.sin(state.time * 5);
+  ctx.shadowColor = '#fbbf24';
+  ctx.shadowBlur = 20;
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 12 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff7ed';
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5.5 * pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 function drawPaddle(ctx, state) {
   const paddle = state.paddle;
   const blink = paddle.invuln > 0 && Math.floor(state.time * 12) % 2 === 0;
   ctx.save();
+  // A soft engine glow pooled on the floor beneath the paddle.
+  const glow = ctx.createRadialGradient(
+    paddle.x + paddle.w / 2, FIELD.paddleY + 26, 4,
+    paddle.x + paddle.w / 2, FIELD.paddleY + 26, paddle.w * 0.75,
+  );
+  glow.addColorStop(0, 'rgba(34, 211, 238, 0.20)');
+  glow.addColorStop(1, 'rgba(34, 211, 238, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(paddle.x - paddle.w * 0.3, FIELD.paddleY + 8, paddle.w * 1.6, 44);
   if (blink) ctx.globalAlpha = 0.35;
   ctx.shadowColor = '#22d3ee';
   ctx.shadowBlur = 18;
@@ -155,8 +307,18 @@ function drawPaddle(ctx, state) {
 
 function drawBalls(ctx, state) {
   for (const ball of state.balls) {
-    // A short motion trail, drawn from the velocity.
     ctx.save();
+    // A segmented comet trail: three ghosts behind the ball, shrinking
+    // and fading, on top of the motion streak.
+    for (let i = 3; i >= 1; i -= 1) {
+      const back = i * 0.028;
+      ctx.globalAlpha = 0.13 * (4 - i);
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(ball.x - ball.vx * back, ball.y - ball.vy * back, ball.r * (1 - i * 0.18), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = 'rgba(34, 211, 238, 0.5)';
     ctx.lineWidth = ball.r;
     ctx.lineCap = 'round';
@@ -303,6 +465,18 @@ function drawHud(ctx, state) {
   ctx.fillText(`HI ${String(Math.max(state.hi, state.score)).padStart(6, '0')}`, FIELD.width - 24, 58);
   ctx.restore();
 
+  // A blinking warning while the Mothership owns the sky.
+  if (state.boss && state.screen === SCREEN_PLAY) {
+    ctx.save();
+    ctx.globalAlpha = 0.55 + 0.45 * Math.sin(state.time * 6);
+    ctx.fillStyle = '#fb7185';
+    ctx.font = `bold 13px ${TITLE_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⚠ BOSS', FIELD.width - 24, FIELD.hudHeight + 22);
+    ctx.restore();
+  }
+
   // Live power-up timers, as chips under the strip.
   const chips = [];
   if (state.paddle.wideTimer > 0) chips.push(['WIDE', state.paddle.wideTimer, PADDLE.wideSeconds, '#22d3ee']);
@@ -329,19 +503,34 @@ function drawHud(ctx, state) {
 
 function drawBanner(ctx, state) {
   if (!state.banner) return;
+  const total = state.banner.max ?? state.banner.timer;
+  const age = Math.max(0, total - state.banner.timer);
+  // Scale in with a slight overshoot, then hold, then fade.
+  const t = Math.min(1, age / 0.22);
+  const scale = 0.7 + 0.3 * (1 - Math.pow(1 - t, 3)) + (t >= 1 ? 0 : Math.sin(t * Math.PI) * 0.04);
   const alpha = Math.min(1, state.banner.timer * 2);
   ctx.save();
   ctx.globalAlpha = alpha;
+  ctx.translate(FIELD.width / 2, FIELD.height / 2 - 6);
+  ctx.scale(scale, scale);
   ctx.textAlign = 'center';
   ctx.shadowColor = '#22d3ee';
   ctx.shadowBlur = 24;
   ctx.fillStyle = '#e0f2fe';
   ctx.font = `bold 54px ${TITLE_FONT}`;
-  ctx.fillText(state.banner.text, FIELD.width / 2, FIELD.height / 2 - 20);
+  ctx.fillText(state.banner.text, 0, -14);
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#7dd3fc';
   ctx.font = `600 20px ${TITLE_FONT}`;
-  ctx.fillText(state.banner.sub, FIELD.width / 2, FIELD.height / 2 + 28);
+  ctx.fillText(state.banner.sub, 0, 34);
+  // An underline that sweeps out with the scale-in.
+  const uw = 190 * t;
+  const ug = ctx.createLinearGradient(-uw, 0, uw, 0);
+  ug.addColorStop(0, 'rgba(34, 211, 238, 0)');
+  ug.addColorStop(0.5, 'rgba(34, 211, 238, 0.9)');
+  ug.addColorStop(1, 'rgba(255, 45, 120, 0)');
+  ctx.fillStyle = ug;
+  ctx.fillRect(-uw, 52, uw * 2, 3);
   ctx.restore();
 }
 
@@ -350,18 +539,20 @@ function drawTitle(ctx, state) {
   ctx.fillStyle = 'rgba(4, 4, 18, 0.62)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   ctx.textAlign = 'center';
+  const glowPulse = 13 + 4 * Math.sin(state.time * 2.2);
   ctx.shadowColor = PALETTE.titleA;
-  ctx.shadowBlur = 32;
+  ctx.shadowBlur = glowPulse;
   ctx.fillStyle = '#e0f2fe';
   ctx.font = `bold 92px ${TITLE_FONT}`;
-  ctx.fillText('NEON', FIELD.width / 2, 250);
+  ctx.fillText('NEON', FIELD.width / 2, 236);
   ctx.shadowColor = PALETTE.titleB;
+  ctx.shadowBlur = glowPulse;
   ctx.fillStyle = '#ffe4e6';
-  ctx.fillText('BREAKER', FIELD.width / 2, 348);
+  ctx.fillText('BREAKER', FIELD.width / 2, 334);
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#7dd3fc';
   ctx.font = `600 22px ${TITLE_FONT}`;
-  ctx.fillText('BREAKOUT  ×  ARENA SHOOTER', FIELD.width / 2, 402);
+  ctx.fillText('BREAKOUT  ×  ARENA SHOOTER', FIELD.width / 2, 388);
 
   ctx.font = `16px ${TITLE_FONT}`;
   ctx.fillStyle = '#cbd5e1';
@@ -369,24 +560,26 @@ function drawTitle(ctx, state) {
     'MOUSE or ← → / A D — move the paddle      SPACE / CLICK — launch & fire',
     'Break every brick. Blast the hunter drones. Catch the falling capsules:',
     'W wide paddle · M multiball · L laser · S shield · T slow ball · + extra life',
-    'Drones shoot back — a plasma hit costs a life. Clear the wall to reach the next wave.',
+    'Twin-dot bricks burst into extra balls. Pale bricks are ghosts — they flicker.',
+    'Every 5th wave a MOTHERSHIP owns the sky: crack its core for +1000.',
+    'Drones shoot back — a plasma hit costs a life. Clear the wall to advance.',
   ];
-  lines.forEach((line, i) => ctx.fillText(line, FIELD.width / 2, 462 + i * 28));
+  lines.forEach((line, i) => ctx.fillText(line, FIELD.width / 2, 448 + i * 27));
 
   ctx.fillStyle = '#fbbf24';
   ctx.font = `bold 24px ${TITLE_FONT}`;
   const blink = 0.65 + 0.35 * Math.sin(state.time * 4);
   ctx.globalAlpha = blink;
-  ctx.fillText('CLICK  OR  PRESS  ENTER  TO  START', FIELD.width / 2, 620);
+  ctx.fillText('CLICK  OR  PRESS  ENTER  TO  START', FIELD.width / 2, 640);
   ctx.globalAlpha = 1;
   if (state.hi > 0) {
     ctx.fillStyle = '#7dd3fc';
     ctx.font = `600 18px ${TITLE_FONT}`;
-    ctx.fillText(`BEST  ${state.hi}`, FIELD.width / 2, 664);
+    ctx.fillText(`BEST  ${state.hi}`, FIELD.width / 2, 682);
   }
   ctx.fillStyle = '#64748b';
   ctx.font = `13px ${TITLE_FONT}`;
-  ctx.fillText('P pause · M mute · fully offline, no downloads, no accounts', FIELD.width / 2, 740);
+  ctx.fillText('P pause · M mute · fully offline, no downloads, no accounts', FIELD.width / 2, 748);
   ctx.restore();
 }
 
@@ -399,27 +592,35 @@ function drawGameOver(ctx, state) {
   ctx.shadowBlur = 28;
   ctx.fillStyle = '#ffe4e6';
   ctx.font = `bold 72px ${TITLE_FONT}`;
-  ctx.fillText('GAME OVER', FIELD.width / 2, 260);
+  ctx.fillText('GAME OVER', FIELD.width / 2, 248);
   ctx.shadowBlur = 0;
   ctx.fillStyle = '#7dd3fc';
   ctx.font = `600 20px ${TITLE_FONT}`;
-  ctx.fillText('FINAL SCORE', FIELD.width / 2, 330);
+  ctx.fillText('FINAL SCORE', FIELD.width / 2, 318);
   ctx.fillStyle = '#e0f2fe';
   ctx.font = `bold 64px ${TITLE_FONT}`;
-  ctx.fillText(String(state.score), FIELD.width / 2, 400);
+  ctx.fillText(String(state.score), FIELD.width / 2, 388);
+  const isBest = state.score >= state.hi && state.score > 0;
+  if (isBest) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = `bold 24px ${TITLE_FONT}`;
+    const pulse = 0.75 + 0.25 * Math.sin(state.time * 5);
+    ctx.globalAlpha = pulse;
+    ctx.fillText('★ NEW BEST ★', FIELD.width / 2, 436);
+    ctx.globalAlpha = 1;
+  } else if (state.hi > 0) {
+    ctx.fillStyle = '#7dd3fc';
+    ctx.font = `600 19px ${TITLE_FONT}`;
+    ctx.fillText(`BEST  ${state.hi}`, FIELD.width / 2, 436);
+  }
   ctx.fillStyle = '#cbd5e1';
   ctx.font = `20px ${TITLE_FONT}`;
-  ctx.fillText(`Wave reached: ${state.wave}    ·    Bricks broken: ${state.stats.bricks}    ·    Drones down: ${state.stats.drones}`, FIELD.width / 2, 470);
-  if (state.score >= state.hi && state.score > 0) {
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = `bold 22px ${TITLE_FONT}`;
-    ctx.fillText('★ NEW BEST ★', FIELD.width / 2, 516);
-  }
+  ctx.fillText(`Wave reached: ${state.wave}    ·    Bricks broken: ${state.stats.bricks}    ·    Drones down: ${state.stats.drones}    ·    Motherships: ${state.stats.bosses}`, FIELD.width / 2, 492);
   const blink = 0.65 + 0.35 * Math.sin(state.time * 4);
   ctx.globalAlpha = blink;
   ctx.fillStyle = '#fbbf24';
   ctx.font = `bold 24px ${TITLE_FONT}`;
-  ctx.fillText('PRESS  ENTER  OR  CLICK  TO  PLAY  AGAIN', FIELD.width / 2, 580);
+  ctx.fillText('PRESS  ENTER  OR  CLICK  TO  PLAY  AGAIN', FIELD.width / 2, 566);
   ctx.restore();
 }
 
@@ -443,6 +644,7 @@ export function render(ctx, state) {
   drawBackground(ctx, state);
   drawBricks(ctx, state);
   drawDrones(ctx, state);
+  drawBoss(ctx, state);
   drawPowerups(ctx, state);
   drawBolts(ctx, state);
   drawPaddle(ctx, state);
@@ -450,10 +652,24 @@ export function render(ctx, state) {
   drawParticles(ctx, state);
   drawFloats(ctx, state);
   if (state.flash > 0) {
-    ctx.fillStyle = `rgba(52, 211, 153, ${state.flash})`;
+    ctx.fillStyle = state.flashColor ?? '#34d399';
+    ctx.globalAlpha = state.flash;
     ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+    ctx.globalAlpha = 1;
   }
   ctx.restore();
+
+  // The hurt vignette: red closing in at the edges after a lost life.
+  if (state.hurtFlash > 0) {
+    const vg = ctx.createRadialGradient(
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.32,
+      FIELD.width / 2, FIELD.height / 2, FIELD.height * 0.78,
+    );
+    vg.addColorStop(0, 'rgba(244, 63, 94, 0)');
+    vg.addColorStop(1, `rgba(244, 63, 94, ${0.5 * state.hurtFlash})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, FIELD.width, FIELD.height);
+  }
 
   drawHud(ctx, state);
   drawBanner(ctx, state);

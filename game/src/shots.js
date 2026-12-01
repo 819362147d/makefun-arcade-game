@@ -4,6 +4,7 @@
 // looks like and the same seed always stages the same scene.
 import { FIELD } from './config.js';
 import { createState, resetRun, stepWorld, autopilot, SCREEN_OVER, SCREEN_PLAY, SCREEN_TITLE, STEP } from './world.js';
+import { spawnBoss } from './entities.js';
 
 /** Seconds each scene simulates before the frame is taken. */
 const START_SECONDS = 5;
@@ -71,6 +72,21 @@ export function stageShot(name) {
         fireIn: 1.5,
         flash: 0,
       });
+    }
+    // Put the Mothership on stage, slightly battle-worn, with a couple of
+    // its plasma bolts already falling — the frame should sell the boss
+    // fight. Bricks it would overlap are cleared so it reads cleanly.
+    if (!state.boss) {
+      const boss = spawnBoss(5, state.rng, FIELD.width);
+      boss.hp = Math.ceil(boss.maxHp * 0.6);
+      state.boss = boss;
+      state.bricks = state.bricks.filter(
+        (b) => b.x + b.w < boss.x - 8 || b.x > boss.x + boss.w + 8 || b.y > boss.y + boss.h + 8,
+      );
+      state.ebolts.push(
+        { x: boss.x + boss.w / 2 - 4, y: boss.y + boss.h + 26, w: 8, h: 16, vx: 0, vy: 320 },
+        { x: boss.x + boss.w / 2 - 60, y: boss.y + boss.h + 64, w: 8, h: 16, vx: -78, vy: 320 },
+      );
     }
     state.shake = 0;
     state.banner = null;

@@ -22,6 +22,22 @@ WebAudio.
 
 Break every brick to clear the wave. Each wave is faster, with tougher
 cores and more drones. A plasma hit from a drone costs a life — you have 3.
+Losing a life slows time for a heartbeat and flashes the screen edges red,
+so you can regroup before the next serve.
+
+## Boss waves and special bricks
+
+Every 5th wave a **Mothership** owns the sky: a wide boss with a health
+bar that patrols above a thinner brick wall, firing three-way plasma
+spreads. Crack its core with the ball or laser fire for +1000 (each return
+visit is worth +250 more and has more armour), and it rains power-up
+capsules when it goes down. The wave only clears when both the wall and
+the Mothership are gone.
+
+- **Splitter bricks** (twin-dot markings, from wave 2) burst into two
+  extra balls when they break.
+- **Ghost bricks** (pale and flickering, from wave 3) phase in and out of
+  view — one hit, but hard to keep your eye on.
 
 ## Power-ups
 
@@ -39,9 +55,11 @@ brick is worth more. Wave-clear bonuses grow with the wave.
 
 ## Scoring
 
-- Brick: 50 + combo bonus · Hunter drone: 150 · Wave clear: 400 + 100/wave
+- Brick: 50 + combo bonus · Hunter drone: 150 · Mothership: 1000 (+250
+  per return visit) · Wave clear: 400 + 100/wave
 - Score is shown at the top, lives as hearts top-left, wave top-right, and
-  the game-over screen shows the final score.
+  the game-over screen shows the final score next to your persistent best
+  (kept in the browser between visits).
 
 ## Run it
 

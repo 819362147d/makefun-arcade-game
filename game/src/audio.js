@@ -91,6 +91,25 @@ export const sfx = {
     tone(300, 0.28, 'sawtooth', 0.2, 60);
     noiseBurst(0.25, 0.2, 1200, 200);
   },
+  bossAlarm() {
+    tone(196, 0.22, 'sawtooth', 0.18);
+    setTimeout(() => tone(147, 0.22, 'sawtooth', 0.18), 200);
+    setTimeout(() => tone(196, 0.3, 'sawtooth', 0.18), 400);
+  },
+  bossHit() {
+    tone(190, 0.1, 'sawtooth', 0.16, 120);
+    noiseBurst(0.07, 0.12, 2400, 1100);
+  },
+  bossDown() {
+    tone(340, 0.7, 'sawtooth', 0.22, 40);
+    noiseBurst(0.55, 0.24, 1500, 120);
+    setTimeout(() => tone(523, 0.14, 'triangle', 0.18), 320);
+    setTimeout(() => tone(784, 0.22, 'triangle', 0.18), 440);
+  },
+  split() {
+    tone(660, 0.08, 'square', 0.14, 990);
+    setTimeout(() => tone(880, 0.1, 'square', 0.12, 1320), 50);
+  },
   laser() {
     tone(880, 0.14, 'square', 0.12, 220);
   },
